@@ -120,6 +120,13 @@ class TestSplitCosineBellWindow:
 # ---------------------------------------------------------------------------
 
 class TestEstimateCovKernel:
+    def test_seed_reproduces_nan_fill(self):
+        patch = np.random.default_rng(4).normal(size=(31, 31))
+        patch[12:16, 12:16] = np.nan
+        expected = estimate_cov_kernel(patch, seed=42)
+        np.testing.assert_array_equal(estimate_cov_kernel(patch, seed=42), expected)
+        assert not np.array_equal(estimate_cov_kernel(patch, seed=43), expected)
+
     def test_output_shape(self, diff_ex2):
         patch = diff_ex2[10:110, 10:110]
         k = estimate_cov_kernel(patch, size=15, r_in=2.0, r_out=6.0)

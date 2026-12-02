@@ -257,6 +257,8 @@ def estimate_cov_kernel(
     size: int = 15,
     r_in: float = 2.0,
     r_out: float = 6.0,
+    *,
+    seed: int | None = None,
 ) -> np.ndarray:
     """Estimate the pixel-to-pixel covariance kernel from a source-free sky patch.
 
@@ -287,6 +289,9 @@ def estimate_cov_kernel(
         Inner flat radius (pixels) of the cosine-bell taper. Default ``2.0``.
     r_out : float, optional
         Outer zero radius (pixels) of the taper. Default ``6.0``.
+    seed : int or None, optional
+        Random seed for reproducible NaN filling. ``None`` draws fresh
+        random noise. Only used when *sky_patch* contains NaNs.
 
     Returns
     -------
@@ -356,7 +361,7 @@ def estimate_cov_kernel(
     mean, median, std = sigma_clipped_stats(sky_patch, sigma=3, maxiters=10)
     nan_mask = np.isnan(sky_patch)
     if nan_mask.any():
-        rng = np.random.default_rng()
+        rng = np.random.default_rng(seed)
         sky_patch[nan_mask] = rng.standard_normal(nan_mask.sum()) * std + mean
 
     img = sky_patch - mean

@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.4.1] – 2026-12-01
+
+### Added
+- Optional `seed` for reproducible NaN filling in `estimate_cov_kernel`.
+
 ## [0.4.0] – 2026-11-24
 
 ### Added
@@ -336,7 +341,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   TestPyPI dry-run target; see `RELEASING.md`.
 - Full NumPy-style docstrings on all public functions.
 
-[Unreleased]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.2.4...v0.3.0
 [0.2.4]: https://github.com/mingyangzhuang/jwst_psfmc/releases/tag/v0.2.4
