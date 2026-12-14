@@ -55,7 +55,7 @@ Visualisation
     plot_model_fit, plot_decomposition, plot_residual_diagnostics
 """
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 from .psf import (
     shift_psf_fourier,
