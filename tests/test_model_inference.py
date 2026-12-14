@@ -243,7 +243,7 @@ def test_configuration_errors():
     assert optimize_model_fit(deterministic).best.success
     with pytest.raises(ValueError, match="all parameters are fixed"):
         run_model_mcmc(deterministic)
-    for name, lo, hi, message in (("host.n", .9, 2, "fixed n"), ("host.dx", -1, 1, "max_offset"),
+    for name, lo, hi, message in (("host.n", .2, 2, "prior support"), ("host.dx", -1, 1, "max_offset"),
                                   ("host.flux", -1, 2, "nonnegative")):
         definitions = [Parameter(key, fixed=value) if key != name else
                        Parameter(key, value, prior=Uniform(lo, hi)) for key, value in values.items()]

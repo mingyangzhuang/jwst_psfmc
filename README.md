@@ -407,6 +407,13 @@ convention, parameter definitions, covariance and input hashes. Use
 in FITS. Reload the snapshot with `load_model_snapshot` and use
 `plot_model_fit`, `plot_decomposition` or `plot_residual_diagnostics`.
 
+For experimental free-index fits, use a parameter such as
+`Parameter("host.n", 1.5, prior=Uniform(0.3, 7.0))`. The entire prior must
+lie within [0.3, 7]. Positive fixed indices retain their previous behavior.
+For high-S/N targets, check that increasing source oversampling leaves the
+inferred flux and morphology stable for your PSF and noise model.
+See [M11 validation](docs/validation/M11_FREE_N.md) for measured limitations.
+
 The [Sérsic galaxy fitting notebook](examples/demo_galaxy_covariance.ipynb)
 measures a sky prior from an annulus, checks the renderer against an
 independent continuous reference, and compares radius error coverage

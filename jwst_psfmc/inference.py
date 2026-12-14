@@ -103,7 +103,9 @@ def _validate_renderer_support(fit, roots):
             if operator is None:
                 raise ValueError("SersicSource requires a psf_operator in RenderContext")
             if roots[f"{name}.n"].prior is not None:
-                raise ValueError("Sérsic inference requires fixed n until a continuous n domain is validated")
+                lo, hi = _support(roots[f"{name}.n"])
+                if not .3 <= lo <= hi <= 7:
+                    raise ValueError(f"{name}.n prior support must lie within [0.3, 7]")
             for field in ("re", "n", "q"):
                 lo, hi = _support(roots[f"{name}.{field}"])
                 if not 0 < lo <= hi < np.inf or (field == "q" and hi > 1):
@@ -637,7 +639,7 @@ def run_model_mcmc(fit: PreparedModelFit | PreparedJointFit, *, sampler="emcee",
     Parameters
     ----------
     fit : PreparedModelFit or PreparedJointFit
-        Deterministic single-frame or joint image fit. Sérsic inference uses fixed n.
+        Deterministic single-frame or joint image fit. Free Sérsic n requires prior support within [0.3, 7].
     sampler : {'emcee', 'nautilus'}, optional
         emcee uses the sampling-space prior. Nautilus draws from the same
         unit-cube prior transform and evaluates the likelihood alone.

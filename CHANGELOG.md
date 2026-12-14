@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+- Experimental continuous Sérsic index inference with bounded prior support
+  inside [0.3, 7], including joint fits. Fixed indices retain their existing
+  domain. See the M11 validation note for high-S/N limitations.
+
 ## [0.4.1] – 2026-12-01
 
 ### Added
