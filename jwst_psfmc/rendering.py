@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import hashlib
 import math
 from numbers import Integral, Real
@@ -12,6 +12,8 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 from scipy.signal import fftconvolve
 from scipy.sparse import csr_matrix
+
+from ._encircled_energy import EE_SOURCE, encircled_energy
 
 if TYPE_CHECKING:
     from .sersic import SersicProfile
@@ -98,6 +100,20 @@ class PSFSpec:
         None represents an unknown fraction. It is metadata, not a rescaling.
     native_pixel_scale : float or None, optional
         Native angular pixel scale in arcsec, for provenance.
+    flux_convention : {'undeclared', 'total', 'within_radius'}, optional
+        Meaning of a fitted source flux. 'total' already includes the
+        encircled-energy correction, so do not divide by it again.
+        'within_radius' is the flux of a point source inside
+        `ee_radius_arcsec` and still needs that correction. This is a
+        declaration about `samples` and `scale`, and it rescales nothing.
+        :meth:`from_epsf` sets it along with a matching scale.
+    ee : float or None, optional
+        Encircled energy inside `ee_radius_arcsec` that a 'total' calibration
+        used. Supply both or neither.
+    ee_radius_arcsec : float or None, optional
+        Radius to which `ee` refers, or the radius of a 'within_radius' flux.
+    ee_source : str, optional
+        Origin of the `ee` value.
     """
 
     samples: np.ndarray = field(repr=False)
@@ -109,6 +125,10 @@ class PSFSpec:
     scale: float = 1.0
     support_fraction: float | None = None
     native_pixel_scale: float | None = None
+    flux_convention: str = "undeclared"
+    ee: float | None = None
+    ee_radius_arcsec: float | None = None
+    ee_source: str = ""
     _sha256: str = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -145,6 +165,7 @@ class PSFSpec:
             if pixel_scale <= 0:
                 raise ValueError("native_pixel_scale must be positive")
             object.__setattr__(self, "native_pixel_scale", pixel_scale)
+        self._validate_flux_convention()
         payload = values.tobytes()
         with np.errstate(over="ignore", invalid="ignore"):
             calibrated = values * scale
@@ -155,6 +176,153 @@ class PSFSpec:
         object.__setattr__(self, "scale", scale)
         object.__setattr__(self, "origin", (ox, oy))
         object.__setattr__(self, "_sha256", hashlib.sha256(payload).hexdigest())
+
+    def _validate_flux_convention(self):
+        if self.flux_convention not in ("undeclared", "total", "within_radius"):
+            raise ValueError("flux_convention must be 'undeclared', 'total' or 'within_radius'")
+        if not isinstance(self.ee_source, str):
+            raise ValueError("ee_source must be a string")
+        if self.ee is not None:
+            object.__setattr__(self, "ee", _encircled_fraction(self.ee))
+        if self.ee_radius_arcsec is not None:
+            radius = _real_scalar(self.ee_radius_arcsec, "ee_radius_arcsec")
+            if radius <= 0:
+                raise ValueError("ee_radius_arcsec must be positive")
+            object.__setattr__(self, "ee_radius_arcsec", radius)
+        has_ee, has_radius = self.ee is not None, self.ee_radius_arcsec is not None
+        if self.ee_source and not has_ee:
+            raise ValueError("ee_source requires ee")
+        if self.flux_convention == "undeclared" and (has_ee or has_radius):
+            raise ValueError("ee and ee_radius_arcsec require a declared flux_convention")
+        if self.flux_convention == "total" and has_ee != has_radius:
+            raise ValueError("a 'total' flux_convention needs both ee and ee_radius_arcsec, or neither")
+        if self.flux_convention == "within_radius" and (has_ee or not has_radius):
+            raise ValueError("a 'within_radius' flux_convention needs ee_radius_arcsec and no ee, "
+                             "because its fluxes have no encircled-energy correction")
+
+    @classmethod
+    def from_epsf(cls, epsf, *, oversamp: float, pixel_scale: float, filter: str | None = None,
+                  telescope: str = "JWST", instrument: str = "NIRCam", ee: float | None = None,
+                  ee_correction: bool = True, origin: tuple[float, float] | None = None,
+                  source: str = "") -> "PSFSpec":
+        """Calibrate an oversampled effective PSF so that fits return total flux.
+
+        The ePSF may have any overall normalization. Its flux inside the
+        largest circle it covers is set to the encircled energy at that
+        radius. Fitted point and Sérsic fluxes are then total fluxes. By
+        linearity the same constant applies to every Sérsic index and radius.
+
+        Parameters
+        ----------
+        epsf : array-like, shape (ny, nx)
+            Effective PSF, including the native pixel response.
+        oversamp : float
+            Samples per native pixel per axis.
+        pixel_scale : float
+            Native pixel scale in arcsec.
+        filter : str, optional
+            Filter name for the built-in curve, e.g. "F200W". Required
+            unless `ee` is given or the correction is disabled.
+        telescope, instrument : str, optional
+            Only JWST NIRCam has built-in curves. For others supply `ee`.
+        ee : float, optional
+            Fraction of the total flux inside the covered circle. Takes
+            precedence over the built-in curve.
+        ee_correction : bool, optional
+            False leaves fluxes relative to the covered circle. Divide them
+            by the encircled energy to obtain total fluxes.
+        origin : (float, float), optional
+            (x, y) sample indices of the PSF center. Defaults to the
+            geometric center of the array.
+        source : str, optional
+            PSF identifier.
+
+        Returns
+        -------
+        PSFSpec
+            Response with a declared `flux_convention`.
+
+        Raises
+        ------
+        ValueError
+            If the encircled energy is unavailable or the ePSF is invalid.
+        """
+        oversamp = _real_scalar(oversamp, "oversamp")
+        pixel_scale = _real_scalar(pixel_scale, "pixel_scale")
+        if oversamp <= 0 or pixel_scale <= 0:
+            raise ValueError("oversamp and pixel_scale must be positive")
+        samples = np.asarray(epsf)
+        if samples.ndim != 2:
+            raise ValueError("epsf must be a 2D array")
+        if origin is None:
+            origin = ((samples.shape[1] - 1) / 2, (samples.shape[0] - 1) / 2)
+        # Reuse the constructor's checks before measuring the footprint.
+        raw = cls(samples, "effective", 1 / oversamp, origin, "uncalibrated ePSF",
+                  native_pixel_scale=pixel_scale)
+        radius = raw.support_radius
+        if radius <= 0:
+            raise ValueError("the ePSF must cover a circle around its origin")
+        enclosed = raw.samples[raw._sample_radii() <= radius * (1 + 1e-12)].sum() * raw.spacing**2
+        if not enclosed > 0:
+            raise ValueError("the ePSF must have positive flux inside the circle it covers")
+        radius_arcsec = radius * pixel_scale
+        if not ee_correction:
+            if ee is not None:
+                raise ValueError("ee cannot be combined with ee_correction=False")
+            convention, target, ee_source = "within_radius", 1.0, ""
+            reference = f"flux inside r={radius_arcsec:.3g} arcsec"
+        else:
+            convention = "total"
+            if ee is not None:
+                ee, ee_source = _encircled_fraction(ee), "user"
+            else:
+                if not isinstance(telescope, str) or telescope.strip().upper() != "JWST":
+                    raise ValueError(f"no built-in encircled energy for {telescope!r}; supply ee, "
+                                     "or set ee_correction=False to keep fluxes within the PSF radius")
+                if filter is None:
+                    raise ValueError("supply filter for the built-in encircled energy, or supply ee")
+                ee = encircled_energy(filter, radius_arcsec, instrument=instrument)
+                ee_source = f"{EE_SOURCE}, {filter.strip().upper()}"
+            target = ee
+            reference = f"total flux via encircled energy at r={radius_arcsec:.3g} arcsec"
+        return cls(samples, "effective", 1 / oversamp, origin, reference, source=source,
+                   scale=target / enclosed, native_pixel_scale=pixel_scale,
+                   flux_convention=convention, ee=ee, ee_radius_arcsec=radius_arcsec, ee_source=ee_source)
+
+    def _sample_radii(self):
+        ox, oy = self.origin
+        ny, nx = self.samples.shape
+        return np.hypot((np.arange(ny)[:, None] - oy), (np.arange(nx)[None, :] - ox)) * self.spacing
+
+    @cached_property
+    def support_radius(self) -> float:
+        """Return the radius of the largest covered circle, in native pixels.
+
+        The circle is centered on the origin and lies within the array. It
+        ends where the samples of any 5-degree sector turn blank out to the
+        array edge, as for a circularly masked or zero-padded ePSF. Isolated
+        zeros, such as clipped negative wings, do not end it. Samples below
+        1e-10 of the peak count as blank, so rounding residue in a masked
+        corner does not extend it.
+        """
+        (xl, xh), (yl, yh) = self.support
+        edge = min(-xl, xh, -yl, yh)
+        size = abs(self.samples)
+        blank = size <= 1e-10 * size.max()
+        ny, nx = size.shape
+        ox, oy = self.origin
+        radii = self._sample_radii()
+        angle = np.arctan2(np.arange(ny)[:, None] - oy, np.arange(nx)[None, :] - ox)
+        sector = np.floor((angle / (2 * np.pi) + .5) * 72).astype(int) % 72
+        inside = radii <= edge
+        outermost = np.full(72, -1.0)
+        filled = inside & ~blank
+        np.maximum.at(outermost, sector[filled], radii[filled])
+        beyond = inside & blank & (radii > outermost[sector])
+        if not np.any(beyond):
+            return edge
+        covered = radii[radii < radii[beyond].min()]
+        return float(covered.max()) if covered.size else 0.0
 
     @property
     def support(self) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -167,6 +335,14 @@ class PSFSpec:
     @property
     def metadata(self) -> dict:
         """Return the calibration, sampling and input provenance."""
+        # Undeclared specs keep the metadata of earlier releases, which
+        # archived results are compared against.
+        calibration = {} if self.flux_convention == "undeclared" else {
+            "flux_convention": self.flux_convention,
+            "ee": self.ee,
+            "ee_radius_arcsec": self.ee_radius_arcsec,
+            "ee_source": self.ee_source,
+        }
         return {
             "response_kind": self.response_kind,
             "sample_shape": list(self.samples.shape),
@@ -180,6 +356,7 @@ class PSFSpec:
             "samples_sha256": self._sha256,
             "native_pixel_scale_arcsec": self.native_pixel_scale,
             "sample_scale_arcsec": None if self.native_pixel_scale is None else self.spacing * self.native_pixel_scale,
+            **calibration,
         }
 
 
@@ -192,6 +369,13 @@ def _real_scalar(value, label):
         raise ValueError(f"{label} must be a finite real number") from exc
     if not math.isfinite(value):
         raise ValueError(f"{label} must be a finite real number")
+    return value
+
+
+def _encircled_fraction(value):
+    value = _real_scalar(value, "ee")
+    if not 0 < value <= 1:
+        raise ValueError("ee must lie in (0, 1]")
     return value
 
 
@@ -375,7 +559,8 @@ class PSFOperator:
         my = math.ceil((cy + self.max_offset) * s) + ky + 1
         n_cells = (2 * my + 1) * (2 * mx + 1)
         if n_cells > self.max_source_cells:
-            raise ValueError(f"padded source grid needs {n_cells} cells, above max_source_cells")
+            raise ValueError(f"padded source grid needs {n_cells} cells, above max_source_cells="
+                             f"{self.max_source_cells}; raise the limit or lower oversamp")
         # Express the first output pixel as an integer lattice index and a
         # fractional phase. The kernel carries that phase, and the full
         # convolution is indexed explicitly, including for even stamps.

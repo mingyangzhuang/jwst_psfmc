@@ -3,11 +3,13 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import hashlib
+import math
+import warnings
 
 import numpy as np
 
 from ._render_accuracy import assess_rendering
-from .models import CompositeModel, _sum_components
+from .models import CompositeModel, PointSource, _sum_components
 from .noise import PreparedNoise, prepare_noise
 from .parameters import ParameterSet
 from .rendering import RenderContext
@@ -43,12 +45,71 @@ def _array_digest(array, dtype):
     return digest.hexdigest()
 
 
+_MIN_EE = 0.95
+
+
+def _check_psf_coverage(model, parameters, context, valid, aliases):
+    """Require the PSF to reach every fitted pixel around each point source.
+
+    PSF flux missing between the source and a fitted pixel is absorbed by the
+    other components. For a bright AGN it can exceed the host flux. Coverage
+    means the circle to which the encircled energy refers, so the corners of
+    a square PSF array do not count.
+    """
+    if context.psf_operator is None:
+        return
+    spec = context.psf_operator.spec
+    if spec.ee is not None and spec.ee < _MIN_EE:
+        warnings.warn(f"the PSF encloses {spec.ee:.1%} of the total flux (below {_MIN_EE:.0%}); "
+                      "a larger PSF model is recommended", UserWarning, stacklevel=3)
+    limit = context.psf_operator.max_offset
+    radius = spec.support_radius
+    y, x = np.nonzero(valid)
+    x, y = x - context.center[0], y - context.center[1]
+    for component in model.components:
+        if type(component) is not PointSource:
+            continue
+        bounds = []
+        for key in ("dx", "dy"):
+            name = f"{component.name}.{key}"
+            root = parameters._roots.get(aliases.get(name, name))
+            if root is None:
+                break  # Missing parameters are reported when the model is evaluated.
+            low, high = (root.fixed,) * 2 if root.prior is None else root.prior._support
+            # Rendering is limited to max_offset, which bounds an infinite prior.
+            bounds.append((low if math.isfinite(low) else -limit, high if math.isfinite(high) else limit))
+        if len(bounds) < 2:
+            continue
+        (x0, x1), (y0, y1) = bounds
+        distance = np.hypot(np.maximum(abs(x - x0), abs(x - x1)), np.maximum(abs(y - y0), abs(y - y1)))
+        uncovered = distance > radius + 1e-9
+        if not np.any(uncovered):
+            continue
+        # Round down, so that following the advice always passes this check.
+        safe = math.floor(100 * max(0.0, radius - math.hypot(x1 - x0, y1 - y0) / 2)) / 100
+        arcsec = ("" if spec.native_pixel_scale is None
+                  else f" ({math.floor(1000 * safe * spec.native_pixel_scale) / 1000:.3f} arcsec)")
+        dx, dy = max(abs(x0), abs(x1)), max(abs(y0), abs(y1))
+        side = next((n for n in range(max(context.shape), 0, -1)
+                     if math.hypot((n - 1) / 2 + dx, (n - 1) / 2 + dy) <= radius), 0)
+        stamp = f"Use a square stamp of at most {side}x{side} pixels with the same center, " if side else ""
+        message = (f"{np.count_nonzero(uncovered)} fitted pixels lie beyond the circle covered by the PSF model "
+                   f"around point source {component.name!r}, allowing for its position prior. {stamp}"
+                   f"{'mask' if side else 'Mask'} pixels farther than {safe:.2f} native pixels{arcsec} from the "
+                   "center of that prior, or use a larger PSF model. The fft_periodic noise backend does not "
+                   "accept masks")
+        if spec.flux_convention == "undeclared":
+            warnings.warn(message, UserWarning, stacklevel=3)
+        else:
+            raise ValueError(message)
+
+
 def prepare_model_fitting(
     data, model: CompositeModel, parameters: ParameterSet, *,
     context: RenderContext | None = None, noise_options: Mapping | None = None,
     data_unit: str = "flux per output pixel",
     render_references: Mapping | None = None, render_reference_label: str | None = None,
-    render_epsilon_max: float = .1,
+    render_epsilon_max: float = .1, _aliases: Mapping | None = None,
 ) -> PreparedModelFit:
     """Prepare a model for deterministic image and likelihood evaluation.
 
@@ -85,7 +146,16 @@ def prepare_model_fitting(
     Raises
     ------
     ValueError
-        If the noise input or the render geometry is invalid.
+        If the noise input or the render geometry is invalid, or if a PSF
+        with a declared flux convention does not reach every fitted pixel
+        around a point source.
+
+    Warns
+    -----
+    UserWarning
+        If the PSF encloses less than 95% of the total flux, or if a PSF
+        without a declared flux convention does not reach every fitted pixel
+        around a point source.
     """
     if not isinstance(data_unit, str) or not data_unit.strip():
         raise ValueError("data_unit must be a nonempty unit label")
@@ -96,6 +166,7 @@ def prepare_model_fitting(
         context = RenderContext(shape)
     elif context.shape != shape:
         raise ValueError(f"render context shape must match the data shape {shape}")
+    _check_psf_coverage(model, parameters, context, noise.valid, _aliases or {})
     digests = {"data": _array_digest(data, "<f8"), "valid": _array_digest(noise.valid, "u1")}
     for key in ("err", "kernel", "covariance"):
         if options.get(key) is not None:

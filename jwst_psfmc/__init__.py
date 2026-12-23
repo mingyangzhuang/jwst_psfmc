@@ -34,6 +34,7 @@ Parameter definitions
 
 Model evaluation
     RenderContext, PSFSpec, PSFOperator, PointSource, SersicSource,
+    encircled_energy,
     ConstantBackground, CompositeModel,
     prepare_noise, prepare_model_fitting, evaluate_model_fit
     JointObservation, PreparedJointFit, prepare_joint_model_fitting,
@@ -94,6 +95,7 @@ from .parameters import (
     TruncatedNormal,
     spawn_seed_streams,
 )
+from ._encircled_energy import encircled_energy
 from .rendering import RenderContext, PSFSpec, PSFOperator
 from .models import PointSource, SersicSource, ConstantBackground, CompositeModel
 from .noise import prepare_noise
@@ -160,6 +162,7 @@ __all__ = [
     "TruncatedNormal",
     "spawn_seed_streams",
     # model evaluation
+    "encircled_energy",
     "RenderContext",
     "PSFSpec",
     "PSFOperator",

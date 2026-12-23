@@ -2,12 +2,13 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+import warnings
 
 import numpy as np
 from scipy.linalg import block_diag
 
 from .fitting import PreparedModelFit, _array_digest, _evaluate_image, prepare_model_fitting
-from .models import CompositeModel, SersicSource, _COMPONENT_FIELDS
+from .models import CompositeModel, PointSource, SersicSource, _COMPONENT_FIELDS
 from .noise import PreparedNoise, _check_dense_budget, _valid_pixels, prepare_noise
 from .parameters import ParameterSet
 from .rendering import RenderContext
@@ -144,6 +145,31 @@ def _validate_observation(obs, parameters):
     return science, reference, aliases, {parameters._roots[name].name for name in targets}
 
 
+def _check_shared_flux_conventions(observations, details, parameters):
+    """Reject one flux parameter with different meanings in different frames."""
+    uses = {}
+    for item, (_, _, aliases, _) in zip(observations, details):
+        operator = None if item.context is None else item.context.psf_operator
+        if operator is None:
+            continue
+        for component in item.model.components:
+            if isinstance(component, (PointSource, SersicSource)):
+                name = f"{component.name}.flux"
+                root = parameters._roots[aliases.get(name, name)].name
+                uses.setdefault(root, []).append(operator.spec)
+    for name, specs in uses.items():
+        conventions = {spec.flux_convention for spec in specs}
+        radii = [spec.ee_radius_arcsec for spec in specs if spec.flux_convention == "within_radius"]
+        if {"total", "within_radius"} <= conventions:
+            raise ValueError(f"shared flux {name!r} is a total flux in some frames and a flux within the PSF "
+                             "radius in others; calibrate every PSF with the same flux_convention")
+        if radii and not np.allclose(radii, radii[0], rtol=.01, atol=0):
+            raise ValueError(f"shared flux {name!r} refers to different PSF radii; calibrate every PSF to total flux")
+        if len(conventions) > 1:
+            warnings.warn(f"shared flux {name!r} mixes declared and undeclared flux conventions; "
+                          "check that the PSFs share one normalization", UserWarning, stacklevel=3)
+
+
 def prepare_joint_model_fitting(observations, parameters, *, joint_covariance=None,
                                 normalization="absolute", max_dense_bytes=64*1024**2):
     """Prepare independent frames or a full Gaussian block covariance.
@@ -154,7 +180,8 @@ def prepare_joint_model_fitting(observations, parameters, *, joint_covariance=No
     Reused exposure identities require a block covariance. Direct and
     difference frames are separate likelihoods because their forward
     models and shared inputs differ. Effects of registration and flux
-    calibration are conditional on the supplied inputs.
+    calibration are conditional on the supplied inputs. A flux shared by
+    several frames must have one PSF flux convention.
 
     `max_dense_bytes` bounds the workspace of the full block or of each
     independent dense fit. An independent frame may specify a lower
@@ -191,6 +218,8 @@ def prepare_joint_model_fitting(observations, parameters, *, joint_covariance=No
                 if not np.isclose(scale, prior_scale, rtol=1e-8, atol=0):
                     raise ValueError("a shared Sérsic radius requires a common native pixel scale")
 
+    _check_shared_flux_conventions(obs, details, parameters)
+
     data = [np.asarray(item.data) for item in obs]
     if any(image.ndim != 2 or image.dtype.kind not in "iuf" for image in data):
         raise ValueError("observation data must be real two-dimensional images")
@@ -222,7 +251,8 @@ def prepare_joint_model_fitting(observations, parameters, *, joint_covariance=No
             raise ValueError("observations must use the joint likelihood normalization")
         options["normalization"] = normalization
         single = prepare_model_fitting(image, item.model, parameters, context=item.context,
-                                       noise_options=options, data_unit=item.data_unit)
+                                       noise_options=options, data_unit=item.data_unit,
+                                       _aliases=aliases)
         prepared.append(_PreparedObservation(item.name, single, aliases, {
             "band": item.band, "kind": item.kind, "exposures": list(science),
             "reference_exposures": list(reference), "registration": item.registration,

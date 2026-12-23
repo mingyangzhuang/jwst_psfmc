@@ -730,6 +730,35 @@ def run_model_mcmc(fit: PreparedModelFit | PreparedJointFit, *, sampler="emcee",
     return FitResult(sampler=sampler, free_names=fit.parameters.free_names, metadata=metadata, **result)
 
 
+def _flux_calibrations(metadata):
+    """Map free flux parameters to the PSF calibration they were fitted with."""
+    frames = metadata.get("observations") or [metadata]
+    ties = {d["name"]: d.get("tie") for d in metadata["parameters"]["parameters"]}
+    found = {}
+    for frame in frames:
+        psf = frame.get("psf")
+        if psf is None:
+            continue
+        calibration = {key: psf.get(key) for key in ("ee", "ee_radius_arcsec", "ee_source")}
+        calibration["flux_convention"] = psf.get("flux_convention", "undeclared")
+        aliases = frame.get("aliases", {})
+        for component in frame.get("components", ()):
+            name = f"{component['name']}.flux"
+            name = aliases.get(name, name)
+            while ties.get(name) is not None:
+                name = ties[name]
+            found.setdefault(name, []).append(calibration)
+    result = {}
+    for name, items in found.items():
+        same = all(item["flux_convention"] == items[0]["flux_convention"] for item in items)
+        result[name] = {"flux_convention": items[0]["flux_convention"] if same else "mixed"}
+        # Frames may use different PSFs. Report only the values they share.
+        result[name].update({key: items[0][key] for key in ("ee", "ee_radius_arcsec", "ee_source")
+                             if items[0][key] not in (None, "")
+                             and all(item[key] == items[0][key] for item in items)})
+    return result
+
+
 def summarize_model_results(result: FitResult) -> dict:
     """Return 16th, 50th and 84th percentiles of physical free parameters.
 
@@ -743,7 +772,10 @@ def summarize_model_results(result: FitResult) -> dict:
     dict
         Per-name percentiles. Periodic quantiles are unwrapped around the
         mean direction and mapped back to the canonical interval. The
-        resultant length describes angular concentration.
+        resultant length describes angular concentration. Source fluxes
+        also carry `flux_convention` and, where they apply, the `ee`,
+        `ee_radius_arcsec` and `ee_source` of the PSF calibration. A 'total'
+        flux already includes `ee`.
 
     Raises
     ------
@@ -755,6 +787,7 @@ def summarize_model_results(result: FitResult) -> dict:
         raise ValueError("result has no posterior draws")
     weights = None if result.log_weights is None else np.exp(result.log_weights)
     definitions = {d["name"]: d for d in result.metadata["parameters"]["parameters"]}
+    calibrations = _flux_calibrations(result.metadata)
     summaries = {}
     for index, name in enumerate(result.free_names):
         values = samples[:, index]
@@ -774,5 +807,6 @@ def summarize_model_results(result: FitResult) -> dict:
             quantiles = values[order[np.searchsorted(cdf, cdf[-1] * np.array([.16, .5, .84]))]]
         if period is not None:
             quantiles = origin + (quantiles - origin) % period
-        summaries[name] = {**stats, **dict(zip(("q16", "median", "q84"), map(float, quantiles)))}
+        summaries[name] = {**stats, **dict(zip(("q16", "median", "q84"), map(float, quantiles))),
+                           **calibrations.get(name, {})}
     return summaries

@@ -9,6 +9,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+- `PSFSpec.from_epsf` calibrates an oversampled ePSF so that composite fits
+  return total point and Sérsic fluxes. The default is JWST NIRCam, with
+  built-in encircled energies for 29 filters from the JDox table. Other
+  telescopes supply `ee`, or set `ee_correction=False` to keep fluxes
+  relative to the PSF radius.
+- `encircled_energy` looks up the same NIRCam curves.
+- `PSFSpec` can declare a `flux_convention` with its encircled energy,
+  radius and source. Declared conventions are recorded in fit metadata.
+  `summarize_model_results` and `summarize_decomposition` report the
+  convention, including "undeclared", with the encircled energy, its radius
+  and its source, to prevent a second correction.
+- `PSFSpec.support_radius` gives the largest circle that the PSF covers. It
+  ignores isolated zeros and rounding residue in masked corners.
+
+### Changed
+- `prepare_model_fitting` and joint fits check that every fitted pixel lies
+  within `support_radius` of each point source, including its position prior.
+  A shortfall is an error for a PSF with a declared flux convention and a
+  warning otherwise. The message states the largest usable stamp and mask
+  radius. An encircled energy below 95% also warns.
+- Joint fits reject a flux parameter shared by frames whose declared flux
+  conventions or PSF radii disagree, and warn if only some are declared.
+- The `max_source_cells` error states the current limit and the remedies.
+
+Existing `PSFSpec` calls and the four-parameter point-source functions keep
+their flux normalization.
+
 ## [0.4.2] – 2026-12-13
 
 ### Added

@@ -199,4 +199,8 @@ def summarize_decomposition(
         "aperture_pixels": int(aperture.sum()),
         "data_unit": fit.provenance.get("data_unit"),
         "flux_normalization_reference": fit.context.psf_operator.spec.normalization_reference,
+        "flux_convention": fit.context.psf_operator.spec.flux_convention,
+        "ee": fit.context.psf_operator.spec.ee,
+        "ee_radius_arcsec": fit.context.psf_operator.spec.ee_radius_arcsec,
+        "ee_source": fit.context.psf_operator.spec.ee_source,
     }

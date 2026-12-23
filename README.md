@@ -407,6 +407,65 @@ convention, parameter definitions, covariance and input hashes. Use
 in FITS. Reload the snapshot with `load_model_snapshot` and use
 `plot_model_fit`, `plot_decomposition` or `plot_residual_diagnostics`.
 
+#### Total flux from a finite PSF model
+
+A PSF model that ends at 2″ misses 2–5% of the NIRCam flux. Build the response
+with `PSFSpec.from_epsf` to include that correction in the fit:
+
+```python
+spec = jpm.PSFSpec.from_epsf(psf_4x, oversamp=4, pixel_scale=0.03, filter="F200W")
+operator = jpm.PSFOperator(spec, oversamp=4, max_source_cells=1_000_000)
+```
+
+Fitted point and Sérsic fluxes are then **total fluxes. Do not divide them by
+the encircled energy again.** `summarize_model_results` reports this as
+`flux_convention: "total"` along with the value used. The input normalization
+of `psf_4x` does not matter.
+
+- JWST NIRCam is the default. Its encircled energies come from the
+  [JDox table](https://jwst-docs.stsci.edu/jwst-near-infrared-camera/nircam-performance/nircam-point-spread-functions),
+  which extends to 3.5″. Pass `ee=` to use your own value.
+- Other telescopes and instruments need an explicit value, e.g.
+  `telescope="Roman", ee=0.96`, for the largest circle that the ePSF covers.
+- `ee_correction=False` keeps fluxes relative to that circle
+  (`flux_convention: "within_radius"`).
+
+One constant corrects the total flux, but it cannot restore the shape of the
+missing wings. Next to a bright AGN those wings can outshine the host. Fits with
+a point source therefore require every fitted pixel to lie within the circle that
+the PSF covers, allowing for the position prior. The PSF should also enclose at
+least 95% of the flux; a smaller model warns.
+
+**Prefer a smaller square stamp.** It keeps the grid complete, as the FFT noise
+backend requires. For a 2″ PSF and a position prior of ±0.5 pixels, centered on
+the stamp:
+
+| Native pixels | Largest stamp | Half-width (odd stamp) |
+|---|---|---|
+| 30 mas | 94×94 (93×93 if odd) | 1.38″ |
+| 60 mas | 47×47 | 1.38″ |
+
+The error message states the limit for your own setup. The alternative is to mask
+pixels beyond the PSF radius, with two restrictions for correlated noise:
+
+- `backend="fft_periodic"` does not accept a mask.
+- `backend="dense"` accepts one, but its memory grows as the square of the number
+  of pixels. The default 128 MB budget allows about 1670 pixels, and a 2″ circle
+  at 30 mas (14,000 pixels) needs about 9 GB.
+
+A large circular mask is therefore practical only with `backend="diagonal"`, which
+ignores pixel correlations.
+
+Extended hosts also lose some of their own light to the missing wings. In
+noise-free tests with a 2″ F200W PSF, the host flux error reached about 1% at
+Re = 1″, and it grows with the Sérsic index and radius.
+
+The four-parameter functions in the Quick Start are unchanged. Their flux refers
+to the supplied PSF model, so divide it by
+`jpm.encircled_energy("F200W", 2.0)` to obtain a total NIRCam flux.
+
+#### Free Sérsic index and further examples
+
 For experimental free-index fits, use a parameter such as
 `Parameter("host.n", 1.5, prior=Uniform(0.3, 7.0))`. The entire prior must
 lie within [0.3, 7]. Positive fixed indices retain their previous behavior.
