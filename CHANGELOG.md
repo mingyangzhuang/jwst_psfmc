@@ -9,6 +9,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-25
+
 ### Added
 - `PSFSpec.from_epsf` calibrates an oversampled ePSF so that composite fits
   return total point and Sérsic fluxes. The default is JWST NIRCam, with
@@ -388,7 +390,9 @@ their flux normalization apart from this fix.
   TestPyPI dry-run target; see `RELEASING.md`.
 - Full NumPy-style docstrings on all public functions.
 
-[Unreleased]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/mingyangzhuang/jwst_psfmc/compare/v0.2.4...v0.3.0
