@@ -52,6 +52,25 @@ def shift_psf_fourier(psf: np.ndarray, dx: float, dy: float) -> np.ndarray:
     return _shift_psf_from_fft(_psf_fft(psf), dx, dy)
 
 
+def _block_sum(psf_os: np.ndarray, oversamp: int) -> np.ndarray:
+    """Sum (oversamp × oversamp) blocks of the largest centred multiple."""
+    if oversamp <= 0 or int(oversamp) != oversamp:
+        raise ValueError("oversamp must be a positive integer")
+    oversamp = int(oversamp)
+    psf_os = np.asarray(psf_os, dtype=np.float64)
+    ny, nx = (size // oversamp for size in psf_os.shape)
+    if ny == 0 or nx == 0:
+        raise ValueError("psf_os must be at least as large as oversamp in both dimensions")
+    sy = (psf_os.shape[0] - ny * oversamp) // 2
+    sx = (psf_os.shape[1] - nx * oversamp) // 2
+    crop = psf_os[sy : sy + ny * oversamp, sx : sx + nx * oversamp]
+    return crop.reshape(ny, oversamp, nx, oversamp).sum(axis=(1, 3))
+
+
+def _odd_shape(shape: tuple[int, int]) -> tuple[int, int]:
+    return tuple(size - 1 + size % 2 for size in shape)
+
+
 def downsample_psf(psf_os: np.ndarray, oversamp: int, recenter_peak: bool = False) -> np.ndarray:
     """Downsample an oversampled PSF to native resolution by block-summing.
 
@@ -88,35 +107,9 @@ def downsample_psf(psf_os: np.ndarray, oversamp: int, recenter_peak: bool = Fals
         If *oversamp* is not a positive integer, or if *psf_os* is smaller
         than *oversamp* in either dimension.
     """
-    if oversamp <= 0 or int(oversamp) != oversamp:
-        raise ValueError("oversamp must be a positive integer")
-
-    oversamp = int(oversamp)
-    psf_os = np.asarray(psf_os, dtype=np.float64)
-    ny, nx = psf_os.shape
-
-    if ny < oversamp or nx < oversamp:
-        raise ValueError("psf_os must be at least as large as oversamp in both dimensions")
-
-    def _center_crop(arr: np.ndarray, out_ny: int, out_nx: int) -> np.ndarray:
-        sy = (arr.shape[0] - out_ny) // 2
-        sx = (arr.shape[1] - out_nx) // 2
-        return arr[sy : sy + out_ny, sx : sx + out_nx]
-
-    crop_ny = (ny // oversamp) * oversamp
-    crop_nx = (nx // oversamp) * oversamp
-    psf_os = _center_crop(psf_os, crop_ny, crop_nx)
-
-    psf = psf_os.reshape(
-        crop_ny // oversamp, oversamp,
-        crop_nx // oversamp, oversamp,
-    ).sum(axis=(1, 3))
-
-    out_ny, out_nx = psf.shape
-    if out_ny % 2 == 0:
-        psf = _center_crop(psf, out_ny - 1, out_nx)
-    if out_nx % 2 == 0:
-        psf = _center_crop(psf, psf.shape[0], psf.shape[1] - 1)
+    psf = _block_sum(psf_os, oversamp)
+    out_ny, out_nx = _odd_shape(psf.shape)
+    psf = psf[:out_ny, :out_nx]
 
     if recenter_peak:
         cy, cx = np.array(psf.shape) // 2
@@ -229,10 +222,8 @@ def prepare_psf_for_oversamp(
         Cropped oversampled PSF, ready to pass to :func:`psf_model`.
     out_native_shape : (ny, nx)
         Native output shape. When *native_shape* is given it is echoed back
-        unchanged, so it is odd only if the caller supplied an odd shape;
-        an even value is passed through and then silently reduced by the
-        odd-size crop inside :func:`downsample_psf`, which biases the
-        encircled-energy bookkeeping. Prefer odd values. When
+        unchanged, so it is odd only if the caller supplied an odd shape.
+        On an even axis the PSF centre falls between two pixels. When
         *native_shape* is None the computed shape is always odd.
     fraction : float
         Encircled-energy fraction. Only returned when *return_fraction* is
@@ -333,8 +324,10 @@ def psf_model(
         before scaling.  Usually set to ``prepared['shape']`` from
         :func:`~jwst_psfmc.covariance.prepare_covariance_terms`.
     native_shape : (ny, nx) or None, optional
-        Expected native PSF shape after downsampling. Used to enforce a
-        consistent shape even if the downsampled PSF has rounding artefacts.
+        Native PSF shape after downsampling, normally the shape returned by
+        :func:`prepare_psf_for_oversamp`. If None, an even axis loses its
+        trailing pixel so that the grid is odd, and the lost flux is
+        included in the encircled fraction.
     psf_prepare_fraction : float, optional
         Encircled-energy fraction from :func:`prepare_psf_for_oversamp`.
         Multiplied with any additional crop fractions to track total flux.
@@ -387,10 +380,12 @@ def _psf_model_from_fft(
     dy = dy_native * oversamp
 
     psf_shifted = _shift_psf_from_fft(psf_ft, dx, dy)
-    psf = downsample_psf(psf_shifted, oversamp, recenter_peak=False)
+    psf = _block_sum(psf_shifted, oversamp)
+    if native_shape is None:
+        native_shape = _odd_shape(psf.shape)
 
     model_fraction = 1.0
-    if native_shape is not None and psf.shape != tuple(native_shape):
+    if psf.shape != tuple(native_shape):
         psf, frac = match_shape_center(psf, native_shape, pad_value=0.0, return_fraction=True)
         model_fraction *= frac
 

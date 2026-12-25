@@ -304,11 +304,9 @@ def prepare_for_fitting(
         before it is cropped or padded to the shape of *data*. Default
         ``(11, 11)``.
 
-        Use an **odd** shape. An even value is passed through to
-        :func:`~jwst_psfmc.psf.prepare_psf_for_oversamp` and then reduced by
-        the odd-size crop inside :func:`~jwst_psfmc.psf.downsample_psf`,
-        discarding flux that the encircled-energy fraction does not account
-        for and biasing the fitted flux by ~1-2 %.
+        Prefer an **odd** shape. On an even axis the PSF centre falls
+        between two pixels, so ``dx = 0`` is offset by half a pixel from
+        the central pixel of an odd stamp.
 
         The shape is deliberately allowed to be **larger than the data stamp**.
         A 9×9 stamp with ``native_shape=(11, 11)`` leaves a one-pixel margin

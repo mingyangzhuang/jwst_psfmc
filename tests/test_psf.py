@@ -260,6 +260,32 @@ class TestPsfModel:
         m5 = psf_model([5.0, 0.0, 0.0], psf_os, 4, stamp_ex2.shape, native_shape, frac)
         np.testing.assert_allclose(m5, 5.0 * m1, rtol=1e-10)
 
+    @pytest.mark.parametrize("shape", [(10, 10), (20, 21), (41, 40)])
+    def test_even_shape_matches_block_sum(self, psf_ex2, shape):
+        """An even grid keeps every pixel, so the fitted flux is unbiased.
+
+        Dropping the last row while keeping its flux in the encircled
+        fraction made a 10x10 model 2.6% too bright, and the fitted flux
+        correspondingly low, with no warning.
+        """
+        psf_os, native_shape, frac = prepare_psf_for_oversamp(
+            psf_ex2, oversamp=4, native_shape=shape, return_fraction=True
+        )
+        expected = psf_os.reshape(shape[0], 4, shape[1], 4).sum(axis=(1, 3)) / psf_ex2.sum()
+        model = psf_model([3.0, 0.0, 0.0], psf_os, 4, shape, native_shape, frac)
+        np.testing.assert_allclose(model, 3.0 * expected, rtol=1e-10, atol=1e-15)
+
+    def test_default_odd_crop_of_even_grid_tracks_lost_flux(self, psf_ex2):
+        psf_os, _, frac = prepare_psf_for_oversamp(
+            psf_ex2, oversamp=4, native_shape=(10, 10), return_fraction=True
+        )
+        native = downsample_psf(psf_os, 4)
+        model, meta = psf_model([1.0, 0.0, 0.0], psf_os, 4,
+                                psf_prepare_fraction=frac, return_meta=True)
+        assert model.shape == (9, 9)
+        np.testing.assert_allclose(model, native / psf_ex2.sum(), rtol=1e-10, atol=1e-15)
+        assert meta["total_encircled_fraction"] == pytest.approx(native.sum() / psf_ex2.sum())
+
     def test_return_meta(self, psf_ex2, stamp_ex2):
         psf_os, native_shape, frac = prepare_psf_for_oversamp(
             psf_ex2, oversamp=4, native_shape=(11, 11), return_fraction=True

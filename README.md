@@ -99,6 +99,12 @@ jupyter notebook demo_psf_photometry.ipynb
 | `examples/PSF/example1_f200w_PSF_4_c.fits` | 4× oversampled PSF model — non-detection |
 | `examples/PSF/example2_f200w_PSF_4_c.fits` | 4× oversampled PSF model — detection |
 
+The images and error maps are in MJy/sr with 30 mas pixels, so a flux fitted in
+the demos below is a sum over pixels in these units. Multiply the images, error
+maps or fitted fluxes by 0.021154 to get µJy. Compute the pixel area from the
+WCS. The `PIXAR_SR` and `PIXAR_A2` values in these headers describe 60 mas
+pixels and are four times too large.
+
 ---
 
 ## Quick Start
@@ -477,6 +483,14 @@ The [Sérsic galaxy fitting notebook](examples/demo_galaxy_covariance.ipynb)
 measures a sky prior from an annulus, checks the renderer against an
 independent continuous reference, and compares radius error coverage
 with diagonal ERR and finite pixel covariance.
+
+The [AGN and host notebook](examples/demo_agn_host_decomposition.ipynb) is a
+step-by-step decomposition of a simulated AGN and its host with
+`PSFSpec.from_epsf`. Over 100 noise realizations the fluxes are unbiased, and
+69–73% of the AGN, host and total fluxes lie within the reported 1σ errors. The
+notebook also lists what these errors leave out in real images, such as PSF
+mismatch. It needs the `nautilus` extra as well:
+`pip install "jwst-psfmc[nautilus,notebooks]"`.
 
 Two [source-checkout examples](docs/validation/M8_DELIVERY.md) show signed
 point-source fits on real difference images and a point-plus-host fit on

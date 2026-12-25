@@ -23,6 +23,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and its source, to prevent a second correction.
 - `PSFSpec.support_radius` gives the largest circle that the PSF covers. It
   ignores isolated zeros and rounding residue in masked corners.
+- `examples/demo_agn_host_decomposition.ipynb` decomposes a simulated AGN and
+  its host, and tests the fluxes and errors over 100 noise realizations.
 
 ### Changed
 - `prepare_model_fitting` and joint fits check that every fitted pixel lies
@@ -33,9 +35,19 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Joint fits reject a flux parameter shared by frames whose declared flux
   conventions or PSF radii disagree, and warn if only some are declared.
 - The `max_source_cells` error states the current limit and the remedies.
+- The README states the units of the example images and warns that their
+  `PIXAR_SR` headers are four times too large.
+- CI also tests Python 3.12.
+
+### Fixed
+- `psf_model` with an even `native_shape` dropped the last row and column but
+  still counted their flux. For the example F200W PSF this made fitted
+  point-source fluxes 2.6% low at 10×10, 0.8% at 20×20 and 0.2% at 40×40.
+  Even grids now keep every pixel. Odd shapes, including the default 11×11,
+  give identical results.
 
 Existing `PSFSpec` calls and the four-parameter point-source functions keep
-their flux normalization.
+their flux normalization apart from this fix.
 
 ## [0.4.2] – 2026-12-13
 

@@ -303,7 +303,9 @@ class PSFSpec:
         array edge, as for a circularly masked or zero-padded ePSF. Isolated
         zeros, such as clipped negative wings, do not end it. Samples below
         1e-10 of the peak count as blank, so rounding residue in a masked
-        corner does not extend it.
+        corner does not extend it. This assumes a PSF with wings above that
+        level inside its support; a steeply decaying analytic Gaussian can
+        drop below 1e-10 before the array edge.
         """
         (xl, xh), (yl, yh) = self.support
         edge = min(-xl, xh, -yl, yh)
